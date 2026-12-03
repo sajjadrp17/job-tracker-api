@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Application Tracker</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 24px; background: #f5f6f8; color: #222; }
+  h1 { margin: 0 0 16px; font-size: 22px; }
+  .bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .chip { background: #fff; border: 1px solid #d5d8de; border-radius: 16px; padding: 4px 12px; font-size: 13px; }
+  #message { min-height: 20px; margin-bottom: 8px; font-size: 14px; }
+  .error { color: #b00020; }
+  .ok { color: #1b6e3c; }
+  .sheet { overflow-x: auto; background: #fff; border: 1px solid #d5d8de; border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; min-width: 900px; }
+  th { background: #eceef2; text-align: left; font-size: 13px; padding: 8px; border: 1px solid #d5d8de; }
+  td { border: 1px solid #d5d8de; padding: 0; }
+  td input, td select { width: 100%; box-sizing: border-box; border: none; padding: 8px; font-size: 14px; background: transparent; }
+  td input:focus, td select:focus { outline: 2px solid #3b6fd4; background: #f0f5ff; }
+  tr.new td { background: #fffbe6; }
+  td.actions { padding: 4px 8px; white-space: nowrap; }
+  button { border: 1px solid #b9bec8; background: #fff; border-radius: 4px; padding: 5px 10px; cursor: pointer; font-size: 13px; }
+  button.primary { background: #3b6fd4; color: #fff; border-color: #3b6fd4; }
+  button.danger { color: #b00020; }
+  .id { padding: 8px; color: #777; text-align: center; }
+</style>
+</head>
+<body>
+
+<h1>Job Application Tracker</h1>
+
+<div class="bar">
+  <div id="stats"></div>
+  <label>Filter by status:
+    <select id="filter">
+      <option value="">All</option>
+      <option>APPLIED</option>
+      <option>INTERVIEW</option>
+      <option>OFFER</option>
+      <option>REJECTED</option>
+    </select>
+  </label>
+</div>
+
+<div id="message"></div>
+
+<div class="sheet">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:50px">#</th>
+        <th>Company</th>
+        <th>Job title</th>
+        <th style="width:140px">Status</th>
+        <th style="width:150px">Applied date</th>
+        <th>Notes</th>
+        <th style="width:140px">Actions</th>
+      </tr>
+    </thead>
+    <tbody id="newRow"></tbody>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+
+<script>
+const API = "/applications";
+const STATUSES = ["APPLIED", "INTERVIEW", "OFFER", "REJECTED"];
+
+// ---------- small helpers ----------
+function showMessage(text, isError) {
+  const box = document.getElementById("message");
+  box.textContent = text;
+  box.className = isError ? "error" : "ok";
+}
+
+function cell(child, extraClass) {
+  const td = document.createElement("td");
+  if (extraClass) td.className = extraClass;
+  td.appendChild(child);
+  return td;
+}
+
+function textInput(value) {
+  const input = document.createElement("input");
+  input.type = "text";
+  input.value = value || "";
+  return input;
+}
+
+function dateInput(value) {
+  const input = document.createElement("input");
+  input.type = "date";
+  input.value = value || "";
+  return input;
+}
+
+function statusSelect(value) {
+  const select = document.createElement("select");
+  STATUSES.forEach(s => {
+    const option = document.createElement("option");
+    option.value = s;
+    option.textContent = s;
+    select.appendChild(option);
+  });
+  select.value = value || "APPLIED";
+  return select;
+}
+
+function button(label, className, onClick) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  if (className) b.className = className;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+// ---------- build one table row ----------
+// app = existing application, or null for the "new" row
+function buildRow(app) {
+  const tr = document.createElement("tr");
+  if (!app) tr.className = "new";
+
+  const idBox = document.createElement("div");
+  idBox.className = "id";
+  idBox.textContent = app ? app.id : "+";
+
+  const company = textInput(app && app.companyName);
+  const title = textInput(app && app.jobTitle);
+  const status = statusSelect(app && app.status);
+  const date = dateInput(app && app.appliedDate);
+  const notes = textInput(app && app.notes);
+
+  const actions = document.createElement("div");
+  const read = () => ({
+    companyName: company.value,
+    jobTitle: title.value,
+    status: status.value,
+    appliedDate: date.value || null,
+    notes: notes.value
+  });
+
+  if (app) {
+    actions.appendChild(button("Save", "primary", () => saveRow(app.id, read())));
+    actions.appendChild(button("Delete", "danger", () => deleteRow(app.id)));
+  } else {
+    actions.appendChild(button("Add", "primary", () => saveRow(null, read())));
+  }
+
+  tr.appendChild(cell(idBox));
+  tr.appendChild(cell(company));
+  tr.appendChild(cell(title));
+  tr.appendChild(cell(status));
+  tr.appendChild(cell(date));
+  tr.appendChild(cell(notes));
+  tr.appendChild(cell(actions, "actions"));
+  return tr;
+}
+
+// ---------- talk to the API ----------
+async function loadApplications() {
+  const filter = document.getElementById("filter").value;
+  const url = filter ? API + "?status=" + filter : API;
+  const response = await fetch(url);
+  const apps = await response.json();
+
+  const body = document.getElementById("rows");
+  body.innerHTML = "";
+  apps.forEach(app => body.appendChild(buildRow(app)));
+  loadStats();
+}
+
+async function loadStats() {
+  const response = await fetch(API + "/stats");
+  const stats = await response.json();
+  const box = document.getElementById("stats");
+  box.innerHTML = "";
+  Object.keys(stats).forEach(key => {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.textContent = key + ": " + stats[key];
+    box.appendChild(chip);
+    box.appendChild(document.createTextNode(" "));
+  });
+}
+
+async function saveRow(id, data) {
+  const isNew = id === null;
+  const response = await fetch(isNew ? API : API + "/" + id, {
+    method: isNew ? "POST" : "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data)
+  });
+
+  if (!response.ok) {
+    const problem = await response.json().catch(() => ({}));
+    if (problem.errors) {
+      showMessage(Object.values(problem.errors).join(" | "), true);
+    } else {
+      showMessage(problem.message || "Something went wrong (" + response.status + ")", true);
+    }
+    return;
+  }
+
+  showMessage(isNew ? "Application added." : "Application saved.", false);
+  if (isNew) resetNewRow();
+  loadApplications();
+}
+
+async function deleteRow(id) {
+  if (!confirm("Delete application " + id + "?")) return;
+  const response = await fetch(API + "/" + id, { method: "DELETE" });
+  if (!response.ok) {
+    showMessage("Could not delete (" + response.status + ")", true);
+    return;
+  }
+  showMessage("Application deleted.", false);
+  loadApplications();
+}
+
+function resetNewRow() {
+  const body = document.getElementById("newRow");
+  body.innerHTML = "";
+  body.appendChild(buildRow(null));
+}
+
+// ---------- start ----------
+document.getElementById("filter").addEventListener("change", loadApplications);
+resetNewRow();
+loadApplications();
+</script>
+</body>
+</html>
